@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Order Workflow Demo</title>
+<style>
+/* Layout: demo banner → three numbered steps (orders → selection → purchase-order preview), dense like a warehouse picking sheet. */
+:root{
+  --bg:#f3f5f6; --panel:#ffffff; --ink:#18232b; --muted:#5d6b75; --line:#d9e0e4;
+  --accent:#0f6e6a; --accent-soft:#e1f0ee; --warn:#a16207; --warn-soft:#fef6d8; --ok:#3f7d3a; --ok-soft:#e6f2e3; --idle:#7b8790; --idle-soft:#eceff1;
+  --f-body:system-ui,-apple-system,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  --f-num:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#11181d; --panel:#182229; --ink:#e3eaee; --muted:#93a2ac; --line:#2a3741;
+  --accent:#4fc1b8; --accent-soft:#163633; --warn:#f2c84b; --warn-soft:#342c12; --ok:#8fcf86; --ok-soft:#1c2e1a; --idle:#93a2ac; --idle-soft:#222d34;
+  color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 var(--f-body);padding:20px 16px 48px}
+.wrap{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+h1{font-size:22px;margin:0;letter-spacing:-.01em}
+h2{font-size:15px;margin:0}
+.sub{color:var(--muted);margin:2px 0 0}
+.num{font-family:var(--f-num);font-variant-numeric:tabular-nums}
+.banner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--warn-soft);border:1px solid var(--line);border-radius:8px;padding:10px 14px}
+.banner b{color:var(--warn)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.step-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.step-no{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--panel);font-size:12px;font-weight:600;margin-right:8px}
+.btn{font:inherit;color:inherit;border:1px solid var(--line);background:var(--panel);border-radius:7px;padding:6px 12px;cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--panel);font-weight:500}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn:hover:not(:disabled){border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;min-width:560px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:500}
+th.r,td.r{text-align:right}
+tr:last-child td{border-bottom:0}
+tr.total td{font-weight:600;border-top:2px solid var(--line)}
+.pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:500;white-space:nowrap}
+.p-new{color:var(--idle);background:var(--idle-soft)} .p-po{color:var(--ok);background:var(--ok-soft)}
+.note{font-size:12px;color:var(--muted)}
+.empty{padding:22px;text-align:center;color:var(--muted)}
+.po-list{display:grid;gap:14px}
+.po{border:1px solid var(--line);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.po-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline}
+.toast{font-size:12px;color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="banner" id="demoBanner" role="note"><b>Demo · 샘플 데이터</b><span>Every order, supplier, product and price on this page is made up. Nothing is sent anywhere: the only output is a file downloaded to your computer.</span></div>
+
+  <header>
+    <h1>Order Workflow Demo</h1>
+    <p class="sub">Turn incoming store orders into one purchase order per supplier, then preview and download it.</p>
+  </header>
+
+  <section class="panel" aria-labelledby="s1">
+    <div class="step-head">
+      <h2 id="s1"><span class="step-no">1</span>Incoming orders</h2>
+      <button class="btn primary" id="loadBtn" data-testid="load">Load sample orders</button>
+    </div>
+    <div class="tablebox">
+      <table>
+        <thead><tr><th><span class="note">Use</span></th><th>Order</th><th>Store</th><th>Items</th><th>Supplier</th><th>Status</th></tr></thead>
+        <tbody id="orderBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="s2">
+    <div class="step-head">
+      <h2 id="s2"><span class="step-no">2</span>Choose orders to send to suppliers</h2>
+      <button class="btn primary" id="createBtn" data-testid="create" disabled>Create purchase orders</button>
+    </div>
+    <p class="note" id="selInfo" style="margin:0">Load the sample orders first.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="s3">
+    <div class="step-head">
+      <h2 id="s3"><span class="step-no">3</span>Purchase order preview</h2>
+      <span class="toast" id="toast" role="status"></span>
+    </div>
+    <div class="po-list" id="poList"><p class="empty" style="margin:0">Purchase orders appear here after step 2.</p></div>
+  </section>
+</div>
+
+<script>
+(function(){
+'use strict';
+const $=id=>document.getElementById(id);
+
+// Fictional data only. No real store, supplier, customer, address or price.
+const SAMPLE_ORDERS=[
+  {id:'DEMO-1001',store:'Demo Store A',date:'2026-12-01',lines:[
+    {sku:'NB-A5-10',name:'A5 notebook, pack of 10',supplier:'Sample Stationery Co.',qty:2,unitCost:10000}]},
+  {id:'DEMO-1002',store:'Demo Store B',date:'2026-12-01',lines:[
+    {sku:'PEN-BLK-12',name:'Black ballpoint pens, box of 12',supplier:'Sample Stationery Co.',qty:1,unitCost:12000},
+    {sku:'CLIP-100',name:'Paper clips, box of 100',supplier:'Sample Stationery Co.',qty:3,unitCost:2000}]},
+  {id:'DEMO-1003',store:'Demo Store A',date:'2026-12-02',lines:[
+    {sku:'BOX-M-20',name:'Shipping boxes, medium, bundle of 20',supplier:'Demo Packaging Supply',qty:1,unitCost:30000}]}
+];
+
+const S={orders:[],selected:new Set(),pos:[]};
+const won=n=>'₩'+Math.round(n).toLocaleString('en-US');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const today=()=>new Date().toISOString().slice(0,10);
+
+function renderOrders(){
+  const body=$('orderBody');
+  if(!S.orders.length){body.innerHTML='<tr><td colspan="6" class="empty">No orders yet. Press "Load sample orders".</td></tr>';return}
+  body.innerHTML=S.orders.map(o=>{
+    const sups=[...new Set(o.lines.map(l=>l.supplier))].join(', ');
+    return `<tr>
+      <td><input type="checkbox" id="pick-${o.id}" data-id="${o.id}" ${S.selected.has(o.id)?'checked':''} ${o.status==='PO drafted'?'disabled':''} aria-label="Include ${o.id}"></td>
+      <td class="num"><label for="pick-${o.id}">${o.id}</label><div class="note">${o.date}</div></td>
+      <td>${esc(o.store)}</td>
+      <td>${o.lines.map(l=>`${esc(l.name)} <span class="num">×${l.qty}</span>`).join('<br>')}</td>
+      <td>${esc(sups)}</td>
+      <td><span class="pill ${o.status==='PO drafted'?'p-po':'p-new'}">${o.status}</span></td></tr>`}).join('');
+  body.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.addEventListener('change',()=>{cb.checked?S.selected.add(cb.dataset.id):S.selected.delete(cb.dataset.id);renderSelection()}));
+}
+function renderSelection(){
+  const n=S.selected.size;
+  $('createBtn').disabled=n===0;
+  $('selInfo').textContent=!S.orders.length?'Load the sample orders first.'
+    :n?`${n} order${n>1?'s':''} selected. Lines are grouped by supplier, and the same product is added up into one line.`
+    :'Tick at least one order in step 1.';
+}
+
+// Group the chosen orders' lines by supplier, then by product.
+function buildPurchaseOrders(orders){
+  const bySup=new Map();
+  orders.forEach(o=>o.lines.forEach(l=>{
+    const sup=bySup.get(l.supplier)||new Map();
+    const line=sup.get(l.sku)||{sku:l.sku,name:l.name,qty:0,unitCost:l.unitCost,orders:[]};
+    line.qty+=l.qty;line.orders.push(o.id);sup.set(l.sku,line);bySup.set(l.supplier,sup);
+  }));
+  const stamp=today().replace(/-/g,'');
+  return [...bySup.entries()].map(([supplier,lines],i)=>{
+    const ls=[...lines.values()];
+    return {no:`DEMO-PO-${stamp}-${String(i+1).padStart(2,'0')}`,supplier,date:today(),lines:ls,total:ls.reduce((a,l)=>a+l.qty*l.unitCost,0)};
+  });
+}
+function renderPOs(){
+  const box=$('poList');
+  if(!S.pos.length){box.innerHTML='<p class="empty" style="margin:0">Purchase orders appear here after step 2.</p>';return}
+  box.innerHTML=S.pos.map((po,i)=>`<article class="po" data-testid="po">
+    <div class="po-head"><div><h2>${esc(po.supplier)}</h2><div class="note num">${po.no} · ${po.date}</div></div>
+      <button class="btn primary" data-dl="${i}" data-testid="download">Download ${po.no}.csv</button></div>
+    <div class="tablebox"><table>
+      <thead><tr><th>SKU</th><th>Product</th><th class="r">Qty</th><th class="r">Unit cost</th><th class="r">Amount</th><th>From orders</th></tr></thead>
+      <tbody>${po.lines.map(l=>`<tr><td class="num">${l.sku}</td><td>${esc(l.name)}</td><td class="r num">${l.qty}</td><td class="r num">${won(l.unitCost)}</td><td class="r num">${won(l.qty*l.unitCost)}</td><td class="num note">${l.orders.join(', ')}</td></tr>`).join('')}
+        <tr class="total"><td colspan="4">Total (sample prices)</td><td class="r num">${won(po.total)}</td><td></td></tr></tbody>
+    </table></div></article>`).join('');
+  box.querySelectorAll('[data-dl]').forEach(b=>b.addEventListener('click',()=>downloadPO(S.pos[+b.dataset.dl])));
+}
+
+// CSV with a UTF-8 BOM so spreadsheet apps read it correctly. Saved locally; nothing is sent.
+function poCsv(po){
+  const q=v=>/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:String(v);
+  const rows=[['Purchase order',po.no],['Supplier',po.supplier],['Date',po.date],['Note','Demo sample data'],[],
+    ['SKU','Product','Qty','Unit cost (KRW)','Amount (KRW)','From orders'],
+    ...po.lines.map(l=>[l.sku,l.name,l.qty,l.unitCost,l.qty*l.unitCost,l.orders.join(' ')]),
+    [],['','','','Total',po.total,'']];
+  return '﻿'+rows.map(r=>r.map(q).join(',')).join('\r\n')+'\r\n';
+}
+function downloadPO(po){
+  const url=URL.createObjectURL(new Blob([poCsv(po)],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download=po.no+'.csv';document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  $('toast').textContent=`${po.no}.csv downloaded. No order was sent to ${po.supplier}.`;
+}
+
+$('loadBtn').addEventListener('click',()=>{
+  S.orders=SAMPLE_ORDERS.map(o=>({...o,status:'New',lines:o.lines.map(l=>({...l}))}));
+  S.selected=new Set(S.orders.map(o=>o.id));S.pos=[];
+  $('loadBtn').textContent='Reload sample orders';$('toast').textContent='';
+  renderOrders();renderSelection();renderPOs();
+});
+$('createBtn').addEventListener('click',()=>{
+  const chosen=S.orders.filter(o=>S.selected.has(o.id));
+  S.pos=buildPurchaseOrders(chosen);
+  chosen.forEach(o=>o.status='PO drafted');S.selected.clear();
+  renderOrders();renderSelection();renderPOs();
+  $('poList').scrollIntoView({behavior:'smooth',block:'start'});
+});
+
+renderOrders();renderSelection();
+})();
+</script>
+</body>
+</html>
